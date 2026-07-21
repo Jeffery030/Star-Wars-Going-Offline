@@ -1,6 +1,5 @@
-
 import 'react-native-gesture-handler';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -10,9 +9,11 @@ import {
   StyleSheet,
   Platform,
   Animated,
+  ActivityIndicator,
 } from 'react-native';
 
 import { Image } from 'expo-image';
+import NetInfo from '@react-native-community/netinfo';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createDrawerNavigator } from '@react-navigation/drawer';
@@ -26,38 +27,125 @@ function ListScreen({ title, url, film = false, image }) {
   const [selectedItem, setSelectedItem] = useState('');
   const [modalVisible, setModalVisible] = useState(false);
 
+  const [loading, setLoading] = useState(true);
+  const [isOffline, setIsOffline] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(30)).current;
 
-  useEffect(() => {
-    fetch(url)
-      .then(response => response.json())
-      .then(data => {
-        setItems(film ? data.result : data.results);
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setErrorMessage('');
 
-        Animated.parallel([
-          Animated.timing(fadeAnim, {
-            toValue: 1,
-            duration: 800,
-            useNativeDriver: true,
-          }),
-          Animated.timing(slideAnim, {
-            toValue: 0,
-            duration: 800,
-            useNativeDriver: true,
-          }),
-        ]).start();
-      })
-      .catch(error => console.log(error));
-  }, [url, film]);
+    const networkState = await NetInfo.fetch();
+
+    const hasInternet =
+      networkState.isConnected === true &&
+      networkState.isInternetReachable !== false;
+
+    if (!hasInternet) {
+      setIsOffline(true);
+      setLoading(false);
+      setErrorMessage(
+        'No internet connection. Please connect to Wi-Fi or mobile data.'
+      );
+      return;
+    }
+
+    setIsOffline(false);
+
+    try {
+      const response = await fetch(url);
+
+      if (!response.ok) {
+        throw new Error('Unable to load Star Wars data.');
+      }
+
+      const data = await response.json();
+      const newItems = film ? data.result : data.results;
+
+      setItems(Array.isArray(newItems) ? newItems : []);
+
+      fadeAnim.setValue(0);
+      slideAnim.setValue(30);
+
+      Animated.parallel([
+        Animated.timing(fadeAnim, {
+          toValue: 1,
+          duration: 800,
+          useNativeDriver: true,
+        }),
+        Animated.timing(slideAnim, {
+          toValue: 0,
+          duration: 800,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    } catch (error) {
+      setErrorMessage(
+        'The Star Wars data could not be loaded. Please try again.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [url, film, fadeAnim, slideAnim]);
+
+  useEffect(() => {
+    loadData();
+
+    const unsubscribe = NetInfo.addEventListener(networkState => {
+      const hasInternet =
+        networkState.isConnected === true &&
+        networkState.isInternetReachable !== false;
+
+      setIsOffline(!hasInternet);
+
+      if (!hasInternet) {
+        setLoading(false);
+        setErrorMessage(
+          'No internet connection. Please connect to Wi-Fi or mobile data.'
+        );
+      }
+    });
+
+    return () => unsubscribe();
+  }, [loadData]);
 
   function getName(item) {
-    return film ? item.properties.title : item.name;
+    return film ? item.properties?.title : item.name;
   }
 
   function showItem(item) {
     setSelectedItem(getName(item));
     setModalVisible(true);
+  }
+
+  if (loading) {
+    return (
+      <View style={styles.messageContainer}>
+        <ActivityIndicator size="large" color="#2196f3" />
+        <Text style={styles.loadingText}>Loading {title}...</Text>
+      </View>
+    );
+  }
+
+  if (isOffline || errorMessage) {
+    return (
+      <View style={styles.messageContainer}>
+        <Text style={styles.warningIcon}>⚠️</Text>
+
+        <Text style={styles.errorTitle}>
+          {isOffline ? 'No Internet Connection' : 'Unable to Load Data'}
+        </Text>
+
+        <Text style={styles.errorText}>{errorMessage}</Text>
+
+        <Pressable style={styles.retryButton} onPress={loadData}>
+          <Text style={styles.retryText}>Try Again</Text>
+        </Pressable>
+      </View>
+    );
   }
 
   return (
@@ -70,7 +158,6 @@ function ListScreen({ title, url, film = false, image }) {
         contentFit="cover"
         transition={500}
         cachePolicy="memory-disk"
-        loading="lazy"
       />
 
       <Animated.View
@@ -190,6 +277,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#eeeeee',
   },
 
+  messageContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 30,
+    backgroundColor: '#eeeeee',
+  },
+
   title: {
     fontSize: 24,
     fontWeight: 'bold',
@@ -202,6 +297,43 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     marginBottom: 12,
     backgroundColor: '#cccccc',
+  },
+
+  loadingText: {
+    fontSize: 17,
+    marginTop: 15,
+  },
+
+  warningIcon: {
+    fontSize: 50,
+    marginBottom: 12,
+  },
+
+  errorTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    marginBottom: 10,
+    textAlign: 'center',
+  },
+
+  errorText: {
+    fontSize: 17,
+    textAlign: 'center',
+    lineHeight: 24,
+    marginBottom: 20,
+  },
+
+  retryButton: {
+    backgroundColor: '#2196f3',
+    paddingHorizontal: 28,
+    paddingVertical: 12,
+    borderRadius: 6,
+  },
+
+  retryText: {
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: 'bold',
   },
 
   item: {
@@ -263,4 +395,3 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
   },
 });
-
