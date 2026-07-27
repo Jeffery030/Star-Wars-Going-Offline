@@ -1,5 +1,5 @@
 import 'react-native-gesture-handler';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -9,143 +9,73 @@ import {
   StyleSheet,
   Platform,
   Animated,
-  ActivityIndicator,
 } from 'react-native';
 
 import { Image } from 'expo-image';
-import NetInfo from '@react-native-community/netinfo';
 import { NavigationContainer } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createDrawerNavigator } from '@react-navigation/drawer';
 import { Swipeable } from 'react-native-gesture-handler';
 
+import PlanetDetail from './PlanetDetail';
+
+const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
 const Drawer = createDrawerNavigator();
 
-function ListScreen({ title, url, film = false, image }) {
+function ListScreen({
+  title,
+  url,
+  image,
+  film = false,
+  planetDetails = false,
+  navigation,
+}) {
   const [items, setItems] = useState([]);
   const [selectedItem, setSelectedItem] = useState('');
   const [modalVisible, setModalVisible] = useState(false);
 
-  const [loading, setLoading] = useState(true);
-  const [isOffline, setIsOffline] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
-
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(30)).current;
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setErrorMessage('');
-
-    const networkState = await NetInfo.fetch();
-
-    const hasInternet =
-      networkState.isConnected === true &&
-      networkState.isInternetReachable !== false;
-
-    if (!hasInternet) {
-      setIsOffline(true);
-      setLoading(false);
-      setErrorMessage(
-        'No internet connection. Please connect to Wi-Fi or mobile data.'
-      );
-      return;
-    }
-
-    setIsOffline(false);
-
-    try {
-      const response = await fetch(url);
-
-      if (!response.ok) {
-        throw new Error('Unable to load Star Wars data.');
-      }
-
-      const data = await response.json();
-      const newItems = film ? data.result : data.results;
-
-      setItems(Array.isArray(newItems) ? newItems : []);
-
-      fadeAnim.setValue(0);
-      slideAnim.setValue(30);
-
-      Animated.parallel([
-        Animated.timing(fadeAnim, {
-          toValue: 1,
-          duration: 800,
-          useNativeDriver: true,
-        }),
-        Animated.timing(slideAnim, {
-          toValue: 0,
-          duration: 800,
-          useNativeDriver: true,
-        }),
-      ]).start();
-    } catch (error) {
-      setErrorMessage(
-        'The Star Wars data could not be loaded. Please try again.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [url, film, fadeAnim, slideAnim]);
-
   useEffect(() => {
-    loadData();
+    fetch(url)
+      .then(response => response.json())
+      .then(data => {
+        setItems(film ? data.result : data.results);
 
-    const unsubscribe = NetInfo.addEventListener(networkState => {
-      const hasInternet =
-        networkState.isConnected === true &&
-        networkState.isInternetReachable !== false;
+        Animated.parallel([
+          Animated.timing(fadeAnim, {
+            toValue: 1,
+            duration: 700,
+            useNativeDriver: true,
+          }),
 
-      setIsOffline(!hasInternet);
-
-      if (!hasInternet) {
-        setLoading(false);
-        setErrorMessage(
-          'No internet connection. Please connect to Wi-Fi or mobile data.'
-        );
-      }
-    });
-
-    return () => unsubscribe();
-  }, [loadData]);
+          Animated.timing(slideAnim, {
+            toValue: 0,
+            duration: 700,
+            useNativeDriver: true,
+          }),
+        ]).start();
+      })
+      .catch(error => console.log(error));
+  }, [url, film]);
 
   function getName(item) {
-    return film ? item.properties?.title : item.name;
+    return film ? item.properties.title : item.name;
   }
 
-  function showItem(item) {
-    setSelectedItem(getName(item));
-    setModalVisible(true);
-  }
-
-  if (loading) {
-    return (
-      <View style={styles.messageContainer}>
-        <ActivityIndicator size="large" color="#2196f3" />
-        <Text style={styles.loadingText}>Loading {title}...</Text>
-      </View>
-    );
-  }
-
-  if (isOffline || errorMessage) {
-    return (
-      <View style={styles.messageContainer}>
-        <Text style={styles.warningIcon}>⚠️</Text>
-
-        <Text style={styles.errorTitle}>
-          {isOffline ? 'No Internet Connection' : 'Unable to Load Data'}
-        </Text>
-
-        <Text style={styles.errorText}>{errorMessage}</Text>
-
-        <Pressable style={styles.retryButton} onPress={loadData}>
-          <Text style={styles.retryText}>Try Again</Text>
-        </Pressable>
-      </View>
-    );
+  function handleSwipe(item) {
+    if (planetDetails) {
+      navigation.navigate('PlanetDetails', {
+        planetUrl: item.url,
+        planetName: item.name,
+      });
+    } else {
+      setSelectedItem(getName(item));
+      setModalVisible(true);
+    }
   }
 
   return (
@@ -153,7 +83,7 @@ function ListScreen({ title, url, film = false, image }) {
       <Text style={styles.title}>{title}</Text>
 
       <Image
-        source={image}
+        source={{ uri: image }}
         style={styles.heroImage}
         contentFit="cover"
         transition={500}
@@ -161,24 +91,29 @@ function ListScreen({ title, url, film = false, image }) {
       />
 
       <Animated.View
-        style={{
-          flex: 1,
-          opacity: fadeAnim,
-          transform: [{ translateY: slideAnim }],
-        }}
+        style={[
+          styles.listArea,
+          {
+            opacity: fadeAnim,
+            transform: [{ translateY: slideAnim }],
+          },
+        ]}
       >
-        <ScrollView>
+        <ScrollView showsVerticalScrollIndicator={false}>
           {items.map(item => (
             <Swipeable
               key={item.uid}
               renderRightActions={() => (
                 <Pressable
                   style={styles.swipeAction}
-                  onPress={() => showItem(item)}
+                  onPress={() => handleSwipe(item)}
                 >
-                  <Text style={styles.swipeText}>View</Text>
+                  <Text style={styles.swipeText}>
+                    {planetDetails ? 'Details' : 'View'}
+                  </Text>
                 </Pressable>
               )}
+              onSwipeableOpen={() => handleSwipe(item)}
             >
               <View style={styles.item}>
                 <Text style={styles.itemText}>{getName(item)}</Text>
@@ -211,12 +146,14 @@ function ListScreen({ title, url, film = false, image }) {
   );
 }
 
-function Planets() {
+function Planets({ navigation }) {
   return (
     <ListScreen
       title="Planets"
       url="https://www.swapi.tech/api/planets"
       image="https://images.unsplash.com/photo-1446776811953-b23d57bd21aa"
+      planetDetails
+      navigation={navigation}
     />
   );
 }
@@ -226,8 +163,8 @@ function Films() {
     <ListScreen
       title="Films"
       url="https://www.swapi.tech/api/films"
-      film
       image="https://images.unsplash.com/photo-1485846234645-a62644f84728"
+      film
     />
   );
 }
@@ -262,10 +199,28 @@ function Drawers() {
   );
 }
 
+function MainNavigator() {
+  return Platform.OS === 'ios' ? <Tabs /> : <Drawers />;
+}
+
 export default function StarWarsApp() {
   return (
     <NavigationContainer>
-      {Platform.OS === 'ios' ? <Tabs /> : <Drawers />}
+      <Stack.Navigator>
+        <Stack.Screen
+          name="Main"
+          component={MainNavigator}
+          options={{ headerShown: false }}
+        />
+
+        <Stack.Screen
+          name="PlanetDetails"
+          component={PlanetDetail}
+          options={({ route }) => ({
+            title: route.params.planetName,
+          })}
+        />
+      </Stack.Navigator>
     </NavigationContainer>
   );
 }
@@ -277,70 +232,29 @@ const styles = StyleSheet.create({
     backgroundColor: '#eeeeee',
   },
 
-  messageContainer: {
+  listArea: {
     flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 30,
-    backgroundColor: '#eeeeee',
   },
 
   title: {
-    fontSize: 24,
+    fontSize: 26,
     fontWeight: 'bold',
     marginBottom: 12,
   },
 
   heroImage: {
     width: '100%',
-    height: 160,
-    borderRadius: 10,
+    height: 150,
+    borderRadius: 12,
     marginBottom: 12,
     backgroundColor: '#cccccc',
   },
 
-  loadingText: {
-    fontSize: 17,
-    marginTop: 15,
-  },
-
-  warningIcon: {
-    fontSize: 50,
-    marginBottom: 12,
-  },
-
-  errorTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    marginBottom: 10,
-    textAlign: 'center',
-  },
-
-  errorText: {
-    fontSize: 17,
-    textAlign: 'center',
-    lineHeight: 24,
-    marginBottom: 20,
-  },
-
-  retryButton: {
-    backgroundColor: '#2196f3',
-    paddingHorizontal: 28,
-    paddingVertical: 12,
-    borderRadius: 6,
-  },
-
-  retryText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-
   item: {
     backgroundColor: '#ffffff',
-    padding: 16,
+    padding: 18,
     marginBottom: 8,
-    borderRadius: 5,
+    borderRadius: 8,
   },
 
   itemText: {
@@ -348,12 +262,12 @@ const styles = StyleSheet.create({
   },
 
   swipeAction: {
-    width: 90,
+    width: 100,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#2196f3',
+    backgroundColor: '#1565c0',
     marginBottom: 8,
-    borderRadius: 5,
+    borderRadius: 8,
   },
 
   swipeText: {
@@ -372,7 +286,7 @@ const styles = StyleSheet.create({
     width: '80%',
     backgroundColor: '#ffffff',
     padding: 25,
-    borderRadius: 10,
+    borderRadius: 12,
     alignItems: 'center',
   },
 
@@ -384,10 +298,10 @@ const styles = StyleSheet.create({
   },
 
   closeButton: {
-    backgroundColor: '#2196f3',
+    backgroundColor: '#1565c0',
     paddingHorizontal: 25,
     paddingVertical: 10,
-    borderRadius: 5,
+    borderRadius: 6,
   },
 
   closeText: {
